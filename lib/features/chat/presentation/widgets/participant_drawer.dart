@@ -211,7 +211,7 @@ class ParticipantDrawer extends ConsumerWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Remove Participant?'),
         content: Text(
-          'Are you sure you want to remove ${participant.displayName}? They will not be able to rejoin this room.',
+          'Remove ${participant.displayName} from your list and hide their earlier messages? They stay connected and can still read and send messages.',
         ),
         actions: [
           TextButton(

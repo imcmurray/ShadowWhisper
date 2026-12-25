@@ -142,16 +142,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     // Security features section
                     _buildSection(
                       context,
-                      title: 'Security Features',
+                      title: 'Security Notes',
                       icon: Icons.shield_outlined,
                       child: Column(
                         children: [
                           _buildSecurityFeature(
                             context,
-                            icon: Icons.visibility_off_outlined,
-                            title: 'Zero-Knowledge Authentication',
+                            icon: Icons.key_outlined,
+                            title: 'Room Codes',
                             description:
-                                'Your room code is never transmitted. We use ZK-SNARKs to prove you know the code without revealing it.',
+                                'Your room code is sent to the signaling server so browsers can find each other. Anyone with the code can join.',
                           ),
                           const Divider(height: 24),
                           _buildSecurityFeature(
@@ -159,39 +159,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             icon: Icons.timer_outlined,
                             title: 'Ephemeral by Design',
                             description:
-                                'All messages exist only in memory. When you leave, your messages disappear for everyone.',
+                                'Messages are kept in memory, not saved to disk. When you leave, your messages are hidden on other participants\' screens.',
                           ),
                           const Divider(height: 24),
                           _buildSecurityFeature(
                             context,
                             icon: Icons.hub_outlined,
-                            title: 'Peer-to-Peer Mesh',
+                            title: 'Peer-to-Peer',
                             description:
-                                'No central servers. Messages travel directly between participants through encrypted P2P connections.',
+                                'A signaling server sets up connections. Chat messages then travel between browsers over WebRTC and do not pass through that server.',
                           ),
                           const Divider(height: 24),
                           _buildSecurityFeature(
                             context,
                             icon: Icons.lock_outline,
-                            title: 'Post-Quantum Encryption',
+                            title: 'Encrypted in Transit',
                             description:
-                                'Kyber encryption protects your messages against future quantum computer attacks.',
+                                'WebRTC encrypts traffic between browsers with DTLS. If a relay is needed, the encrypted traffic passes through it.',
                           ),
                           const Divider(height: 24),
                           _buildSecurityFeature(
                             context,
                             icon: Icons.blur_on_outlined,
-                            title: 'Anti-Surveillance',
+                            title: 'Screen Blur',
                             description:
-                                'Screen blur activates when the window loses focus, protecting against screen capture.',
+                                'The chat is blurred when the window loses focus. This does not stop screenshots or screen recording.',
                           ),
                           const Divider(height: 24),
                           _buildSecurityFeature(
                             context,
-                            icon: Icons.public_off_outlined,
-                            title: 'Onion Routing',
+                            icon: Icons.public_outlined,
+                            title: 'Your IP Address Is Visible',
                             description:
-                                'Traffic is routed through multiple anonymous relays, hiding your IP address.',
+                                'Other participants and the servers used to connect you can see your IP address. This app does not make you anonymous.',
                           ),
                         ],
                       ),

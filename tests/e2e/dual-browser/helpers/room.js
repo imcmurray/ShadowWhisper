@@ -95,8 +95,8 @@ async function joinRoomWithCode(page, roomCode, options = {}) {
 
   await clickAt(page, coords.joinRoom.joinButton, 'Join button');
 
-  console.log('  Waiting for ZK proof animation...');
-  await page.waitForTimeout(config.TIMEOUTS.zkProof);
+  console.log('  Waiting for the room to open...');
+  await page.waitForTimeout(config.TIMEOUTS.longWait);
 
   await takeScreenshot(page, '03-joined', screenshotPrefix);
 

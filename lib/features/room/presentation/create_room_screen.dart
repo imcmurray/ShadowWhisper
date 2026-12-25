@@ -180,13 +180,13 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Require Approval',
+                        'Approval Mode',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       const SizedBox(height: 4),
                       Text(
                         _approvalRequired
-                            ? 'You must approve each join request'
+                            ? 'Not enforced: anyone with the code can join'
                             : 'Anyone with the code can join instantly',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: AppColors.textSecondary,

@@ -6,8 +6,8 @@ import '../providers/room_provider.dart';
 
 /// Screen for joining an existing chat room.
 ///
-/// Allows users to enter a room code and generates ZK proof
-/// to verify code knowledge without revealing it.
+/// Allows users to enter a room code and shows a "Connecting..." state
+/// while the join runs.
 class JoinRoomScreen extends ConsumerStatefulWidget {
   const JoinRoomScreen({super.key});
 
@@ -20,8 +20,6 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
   final _roomCodeController = TextEditingController();
   bool _isJoining = false;
   String? _errorMessage;
-  double _proofProgress = 0.0;
-  String _statusMessage = '';
 
   @override
   void dispose() {
@@ -30,40 +28,27 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
   }
 
   Future<void> _joinRoom() async {
+    if (_isJoining) return;
     if (!_formKey.currentState!.validate()) return;
-
-    setState(() {
-      _isJoining = true;
-      _errorMessage = null;
-      _proofProgress = 0.0;
-      _statusMessage = 'Generating ZK proof...';
-    });
-
-    // Simulate proof-of-work and ZK proof generation (~5 seconds)
-    for (int i = 1; i <= 5; i++) {
-      await Future.delayed(const Duration(seconds: 1));
-      if (!mounted) return;
-
-      setState(() {
-        _proofProgress = i / 5;
-        if (i == 1) _statusMessage = 'Computing proof-of-work...';
-        if (i == 2) _statusMessage = 'Generating ZK proof...';
-        if (i == 3) _statusMessage = 'Verifying credentials...';
-        if (i == 4) _statusMessage = 'Connecting to swarm...';
-        if (i == 5) _statusMessage = 'Joining room...';
-      });
-    }
 
     final roomCode = _roomCodeController.text.trim().toLowerCase();
 
     // Validate room code format
     if (!roomCode.startsWith('shadow-') || roomCode.length < 10) {
       setState(() {
-        _isJoining = false;
         _errorMessage = 'Room not found';
       });
       return;
     }
+
+    setState(() {
+      _isJoining = true;
+      _errorMessage = null;
+    });
+
+    // Let the connecting state paint before joining
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
 
     // Try to join the room
     final result = ref.read(roomProvider.notifier).joinRoom(
@@ -241,7 +226,7 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Your room code is never transmitted. We use zero-knowledge proofs to verify your access.',
+                    'Your room code is sent to the signaling server. Others in the room can see your IP address.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: AppColors.textSecondary,
                         ),
@@ -257,75 +242,15 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
 
   Widget _buildJoiningState() {
     return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        // Animated lock icon
-        TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: _proofProgress),
-          duration: const Duration(milliseconds: 300),
-          builder: (context, value, child) {
-            return Stack(
-              alignment: Alignment.center,
-              children: [
-                SizedBox(
-                  width: 120,
-                  height: 120,
-                  child: CircularProgressIndicator(
-                    value: value,
-                    strokeWidth: 4,
-                    backgroundColor: AppColors.surface,
-                    color: AppColors.primary,
-                  ),
-                ),
-                Icon(
-                  value < 1 ? Icons.lock_outline : Icons.lock_open_outlined,
-                  size: 48,
-                  color: value < 1 ? AppColors.textSecondary : AppColors.primary,
-                ),
-              ],
-            );
-          },
+        const CircularProgressIndicator(
+          color: AppColors.primary,
         ),
         const SizedBox(height: 32),
-
-        // Status message
         Text(
-          _statusMessage,
+          'Connecting...',
           style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '${(_proofProgress * 100).toInt()}%',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
-              ),
-        ),
-        const SizedBox(height: 32),
-
-        // Security info
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.verified_user_outlined,
-                color: AppColors.primary,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'Zero-knowledge verification in progress',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-              ),
-            ],
-          ),
         ),
       ],
     );

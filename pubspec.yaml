@@ -1,5 +1,5 @@
 name: shadow_whisper
-description: A zero-trust, anonymous P2P ephemeral group chat application built on the ShadowSwarm Protocol. No servers, no persistent data—just resilient, ephemeral swarms that self-heal and self-police.
+description: Ephemeral peer-to-peer group chat in the browser, built with Flutter and WebRTC. Uses a signaling server to connect participants.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -14,9 +14,6 @@ dependencies:
   flutter_riverpod: ^2.5.1
   riverpod_annotation: ^2.3.5
 
-  # Cryptography
-  cryptography: ^2.7.2
-
   # Utilities
   uuid: ^4.3.3
 
@@ -28,13 +25,6 @@ dependencies:
   flutter_webrtc: ^0.12.1
   web_socket_channel: ^3.0.1
   http: ^1.2.1
-
-  # Note: P2P and Tor integration packages
-  # These may need custom implementations or web-compatible alternatives:
-  # - dart_libp2p: P2P mesh networking via libp2p
-  # - tor_hidden_service: Onion routing integration
-  # - circom_witnesscalc_flutter: ZK-SNARK proof generation
-  # - flutter_webrtc: WebRTC/WebTransport fallback
 
 dev_dependencies:
   flutter_test:

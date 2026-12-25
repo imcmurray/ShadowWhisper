@@ -52,7 +52,7 @@ class AppColors {
   /// Message bubble - received messages
   static const Color messageReceived = Color(0xFF374151);
 
-  /// Shadow mode indicator - enhanced security active
+  /// Shadow badge colour
   static const Color shadowMode = Color(0xFF8B5CF6);
 
   /// Blur overlay color for anti-surveillance
