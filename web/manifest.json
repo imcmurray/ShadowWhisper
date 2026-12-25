@@ -1,7 +1,7 @@
 {
   "name": "ShadowWhisper",
   "short_name": "ShadowWhisper",
-  "description": "Zero-trust anonymous P2P ephemeral group chat. No servers, no logs, no traces.",
+  "description": "Ephemeral peer-to-peer group chat in the browser, built with Flutter and WebRTC. Uses a signaling server to connect participants.",
   "start_url": ".",
   "display": "standalone",
   "background_color": "#0F0F0F",

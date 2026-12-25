@@ -1,7 +1,7 @@
 {
   "name": "shadowwhisper",
   "version": "1.0.0",
-  "description": "**Zero-Trust Anonymous P2P Ephemeral Group Chat**",
+  "description": "Ephemeral peer-to-peer group chat in the browser, built with Flutter and WebRTC. Uses a signaling server to connect participants.",
   "main": "test-app.js",
   "directories": {
     "lib": "lib"

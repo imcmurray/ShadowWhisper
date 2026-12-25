@@ -138,8 +138,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         title: Text(isCreator ? 'Leave or End Room?' : 'Leave Room?'),
         content: Text(
           isCreator
-              ? 'You can leave the room (your messages disappear) or end the room for everyone.'
-              : 'Are you sure you want to leave? Your messages will disappear for all participants, and you will have a 30-second lockout before you can rejoin.',
+              ? 'You can leave the room or end it. Either way your messages are hidden for the others, who can stay connected to each other.'
+              : 'Are you sure you want to leave? Your messages will be hidden on other participants\' screens.',
         ),
         actions: [
           TextButton(

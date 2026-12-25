@@ -2,10 +2,10 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 
-/// Full-screen blur overlay for anti-surveillance.
+/// Full-screen blur overlay that hides the chat.
 ///
-/// Activated when the browser window loses focus to prevent
-/// screen capture and shoulder surfing.
+/// Activated when the browser window loses focus. It cannot stop
+/// screenshots or screen recording.
 class BlurOverlay extends StatelessWidget {
   const BlurOverlay({super.key});
 
@@ -39,7 +39,7 @@ class BlurOverlay extends StatelessWidget {
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          'Screen Protected',
+                          'Chat Hidden',
                           style:
                               Theme.of(context).textTheme.titleLarge?.copyWith(
                                     fontWeight: FontWeight.bold,

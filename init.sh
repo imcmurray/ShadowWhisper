@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ShadowWhisper - Development Environment Setup Script
-# A zero-trust, anonymous P2P ephemeral group chat application
+# Ephemeral Peer-to-Peer Group Chat
 
 set -e
 
@@ -13,7 +13,7 @@ NC='\033[0m' # No Color
 
 echo -e "${GREEN}╔══════════════════════════════════════════════════════════════╗${NC}"
 echo -e "${GREEN}║           ShadowWhisper Development Setup                    ║${NC}"
-echo -e "${GREEN}║     Zero-Trust Anonymous P2P Ephemeral Chat                  ║${NC}"
+echo -e "${GREEN}║     Ephemeral Peer-to-Peer Group Chat                        ║${NC}"
 echo -e "${GREEN}╚══════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -92,7 +92,7 @@ if [ ! -f "pubspec.yaml" ]; then
     # Create pubspec.yaml
     cat > pubspec.yaml << 'EOF'
 name: shadow_whisper
-description: A zero-trust, anonymous P2P ephemeral group chat application built on the ShadowSwarm Protocol.
+description: Ephemeral peer-to-peer group chat in the browser, built with Flutter and WebRTC. Uses a signaling server to connect participants.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -107,18 +107,8 @@ dependencies:
   flutter_riverpod: ^2.5.1
   riverpod_annotation: ^2.3.5
 
-  # Cryptography
-  cryptography: ^2.7.2
-
   # UI Components
   cupertino_icons: ^1.0.8
-
-  # Note: The following packages are specified in the spec but may need
-  # custom implementations or alternatives for web:
-  # - dart_libp2p (P2P networking)
-  # - tor_hidden_service (Tor integration)
-  # - circom_witnesscalc_flutter (ZK proofs)
-  # - flutter_webrtc (WebRTC fallback)
 
 dev_dependencies:
   flutter_test:

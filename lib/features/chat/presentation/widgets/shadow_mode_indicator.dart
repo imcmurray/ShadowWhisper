@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../providers/security_provider.dart';
 
-/// Visual indicator showing when shadow mode (enhanced protection) is active.
+/// Badge shown when shadow mode is on.
 ///
-/// Displays a compact badge in the app header when extra security
-/// measures are enabled due to detected anomalies.
+/// Displays a compact badge in the app header. It is for display only
+/// and adds no protection.
 class ShadowModeIndicator extends ConsumerWidget {
   const ShadowModeIndicator({super.key});
 
@@ -19,7 +19,7 @@ class ShadowModeIndicator extends ConsumerWidget {
     }
 
     return Tooltip(
-      message: securityState.reason ?? 'Enhanced protection active',
+      message: securityState.reason ?? 'Display badge only. It adds no protection.',
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         margin: const EdgeInsets.only(right: 8),
@@ -55,7 +55,7 @@ class ShadowModeIndicator extends ConsumerWidget {
   }
 }
 
-/// A button to toggle shadow mode for testing purposes.
+/// A button to show or hide the shadow badge, for testing purposes.
 class ShadowModeToggle extends ConsumerWidget {
   const ShadowModeToggle({super.key});
 
@@ -74,15 +74,15 @@ class ShadowModeToggle extends ConsumerWidget {
           SnackBar(
             content: Text(
               isActive
-                  ? 'Shadow mode deactivated'
-                  : 'Shadow mode activated - enhanced protection enabled',
+                  ? 'Shadow badge hidden'
+                  : 'Shadow badge shown. It adds no protection.',
             ),
             backgroundColor: isActive ? AppColors.surface : AppColors.shadowMode,
             duration: const Duration(seconds: 2),
           ),
         );
       },
-      tooltip: isActive ? 'Deactivate shadow mode' : 'Activate shadow mode',
+      tooltip: isActive ? 'Hide shadow badge' : 'Show shadow badge (adds no protection)',
     );
   }
 }

@@ -20,7 +20,7 @@ class ConnectionStatus {
 
   const ConnectionStatus({
     this.state = NetworkConnectionState.connected,
-    this.message = 'Connected to secure mesh',
+    this.message = 'No connection problems reported',
     this.lastConnected,
     this.disconnectedAt,
   });
@@ -58,9 +58,9 @@ class ConnectionStatus {
   String get friendlyMessage {
     switch (state) {
       case NetworkConnectionState.connected:
-        return 'Connected securely';
+        return 'No connection problems reported';
       case NetworkConnectionState.connecting:
-        return 'Establishing secure connection...';
+        return 'Connecting...';
       case NetworkConnectionState.disconnected:
         final remaining = reconnectionRemainingSeconds;
         if (remaining > 0) {
@@ -68,7 +68,7 @@ class ConnectionStatus {
         }
         return 'Session expired. You will be removed from the room.';
       case NetworkConnectionState.reconnecting:
-        return 'Reconnecting to secure mesh...';
+        return 'Reconnecting...';
     }
   }
 
@@ -84,7 +84,7 @@ class ConnectionNotifier extends StateNotifier<ConnectionStatus> {
   void setConnected() {
     state = ConnectionStatus(
       state: NetworkConnectionState.connected,
-      message: 'Connected to secure mesh',
+      message: 'No connection problems reported',
       lastConnected: DateTime.now(),
     );
   }
@@ -93,7 +93,7 @@ class ConnectionNotifier extends StateNotifier<ConnectionStatus> {
   void setConnecting() {
     state = state.copyWith(
       state: NetworkConnectionState.connecting,
-      message: 'Establishing secure connection...',
+      message: 'Connecting...',
     );
   }
 
@@ -109,7 +109,7 @@ class ConnectionNotifier extends StateNotifier<ConnectionStatus> {
   void setReconnecting() {
     state = state.copyWith(
       state: NetworkConnectionState.reconnecting,
-      message: 'Reconnecting to secure mesh...',
+      message: 'Reconnecting...',
     );
   }
 
@@ -129,10 +129,10 @@ final isConnectedProvider = Provider<bool>((ref) {
   return ref.watch(connectionProvider).isConnected;
 });
 
-/// Shadow mode state for enhanced security.
+/// Shadow mode state.
 ///
-/// Shadow mode activates additional onion routing hops
-/// when anomalies are detected in network traffic.
+/// Shadow mode only toggles a flag that shows a badge. Nothing detects
+/// anomalies, and it adds no protection.
 class SecurityState {
   final bool shadowModeActive;
   final String? reason;
@@ -161,16 +161,16 @@ class SecurityState {
 class SecurityNotifier extends StateNotifier<SecurityState> {
   SecurityNotifier() : super(const SecurityState());
 
-  /// Activate shadow mode with enhanced protection.
+  /// Show the shadow badge.
   void activateShadowMode({String? reason}) {
     state = state.copyWith(
       shadowModeActive: true,
-      reason: reason ?? 'Anomaly detected',
+      reason: reason ?? 'Display badge only. It adds no protection.',
       activatedAt: DateTime.now(),
     );
   }
 
-  /// Deactivate shadow mode when threat is cleared.
+  /// Hide the shadow badge.
   void deactivateShadowMode() {
     state = const SecurityState(shadowModeActive: false);
   }
@@ -180,7 +180,7 @@ class SecurityNotifier extends StateNotifier<SecurityState> {
     if (state.shadowModeActive) {
       deactivateShadowMode();
     } else {
-      activateShadowMode(reason: 'Manually activated');
+      activateShadowMode(reason: 'Display badge only. It adds no protection.');
     }
   }
 }

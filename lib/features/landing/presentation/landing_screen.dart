@@ -76,7 +76,8 @@ class LandingScreen extends StatelessWidget {
 
         // Tagline
         Text(
-          'Zero-Trust Anonymous Chat',
+          'Ephemeral Peer-to-Peer Chat',
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: AppColors.primary,
                 fontWeight: FontWeight.w500,
@@ -86,7 +87,7 @@ class LandingScreen extends StatelessWidget {
 
         // Description
         Text(
-          'Ephemeral, encrypted, and truly private. No servers, no logs, no traces.',
+          'Browser-to-browser group chat. Messages are kept in memory only.',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                 color: AppColors.textSecondary,
@@ -111,30 +112,30 @@ class LandingScreen extends StatelessWidget {
         children: [
           _buildFeatureRow(
             context,
-            Icons.visibility_off_outlined,
-            'Zero-Knowledge Auth',
-            'Prove you belong without revealing anything',
+            Icons.key_outlined,
+            'Room Codes',
+            'Anyone with the code can join',
           ),
           const SizedBox(height: 16),
           _buildFeatureRow(
             context,
             Icons.timer_outlined,
             'Ephemeral by Design',
-            'Messages vanish when you leave',
+            'Your messages are hidden for others when you leave',
           ),
           const SizedBox(height: 16),
           _buildFeatureRow(
             context,
             Icons.hub_outlined,
             'Peer-to-Peer',
-            'No central servers to compromise',
+            'Messages do not pass through the signaling server',
           ),
           const SizedBox(height: 16),
           _buildFeatureRow(
             context,
-            Icons.shield_outlined,
-            'Post-Quantum Encryption',
-            'Future-proof security',
+            Icons.lock_outline,
+            'Encrypted in Transit',
+            'WebRTC encrypts traffic between browsers (DTLS)',
           ),
         ],
       ),
@@ -221,7 +222,7 @@ class LandingScreen extends StatelessWidget {
 
   Widget _buildFooter(BuildContext context) {
     return Text(
-      'All conversations are end-to-end encrypted and never stored.',
+      'Not anonymous: a server sees your room code, and participants can see your IP address.',
       textAlign: TextAlign.center,
       style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: AppColors.textSecondary,
