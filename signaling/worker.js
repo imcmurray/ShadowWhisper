@@ -10,6 +10,15 @@ const TURN_TIMEOUT_MS = 5000;
 const TURN_REQUEST_LIMIT = 40;
 const TURN_REQUEST_WINDOW_MS = 3600000;
 const TURN_REQUESTS_KEY = 'turnRequests';
+// Limits on relay credential requests that all rooms share
+const RELAY_ADDRESS_LIMIT = 20;
+const RELAY_ADDRESS_WINDOW_MS = 3600000;
+const RELAY_TOTAL_LIMIT = 500;
+const RELAY_TOTAL_WINDOW_MS = 86400000;
+const RELAY_SALT_LIFETIME_MS = 86400000;
+const RELAY_LIMITER_TIMEOUT_MS = 1000;
+const RELAY_LIMITER_NAME = 'global';
+const RELAY_STATE_KEY = 'relayRequests';
 const MAX_PEERS = 20;
 const MAX_MESSAGE_BYTES = 65536;
 // A joiner sends one offer and its network candidates to each of up to
@@ -84,7 +93,7 @@ export class SignalingRoom {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.peers = new Map(); // peerId -> { id, ws, pending, closed, token, messageTimes }
+    this.peers = new Map(); // peerId -> { id, ws, address, pending, closed, token, messageTimes }
     this.turnRequests = []; // start times of credential requests, epoch ms
     this.turnRequestsLoad = null;
   }
@@ -106,7 +115,9 @@ export class SignalingRoom {
 
     const peer = {
       id: null,
-      ws: server
+      ws: server,
+      // Set by Cloudflare; kept in memory only
+      address: request.headers.get('CF-Connecting-IP')
     };
 
     server.addEventListener('message', (event) => {
@@ -208,7 +219,7 @@ export class SignalingRoom {
     // The peer is not in the room until the credentials are settled
     const attempt = {};
     peer.pending = attempt;
-    const iceServers = await this.getIceServers();
+    const iceServers = await this.getIceServers(peer);
 
     // Abandoned by a disconnect or leave while waiting
     if (peer.pending !== attempt) return;
@@ -355,7 +366,7 @@ export class SignalingRoom {
   }
 
   // Credentials for one join, or null. Never rejects.
-  async getIceServers() {
+  async getIceServers(peer) {
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return null;
 
     try {
@@ -365,7 +376,30 @@ export class SignalingRoom {
       return null;
     }
 
+    if (!(await this.askRelayLimiter(peer.address))) return null;
+
     return requestIceServers(this.env);
+  }
+
+  // True only if the shared limiter allowed the request. Never rejects.
+  async askRelayLimiter(address) {
+    let timer;
+    // Covers the whole exchange, including reading the body
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(resolve, RELAY_LIMITER_TIMEOUT_MS);
+    });
+
+    try {
+      const allowed = await Promise.race([fetchRelayAnswer(this.env, address), timeout]);
+      if (typeof allowed === 'boolean') return allowed;
+    } catch {
+      // Logged below, without the error
+    } finally {
+      clearTimeout(timer);
+    }
+
+    console.error('Relay limiter failed');
+    return false;
   }
 
   // Loads the stored request times once; concurrent callers share the load
@@ -415,6 +449,182 @@ export class SignalingRoom {
     // Read again: a join may have recorded a request during the put
     await this.state.storage.setAlarm(Math.max(...this.turnRequests) + TURN_REQUEST_WINDOW_MS);
   }
+}
+
+/**
+ * RelayLimiter Durable Object
+ *
+ * One instance counts the relay credential requests of all rooms, in sliding
+ * windows: per client network and in total. It stores request times and, for
+ * the address window, a salted hash of the network.
+ */
+export class RelayLimiter {
+  constructor(state, env) {
+    this.state = state;
+    this.queue = Promise.resolve(); // settles when the last operation is done
+  }
+
+  async fetch(request) {
+    try {
+      const { address } = await request.json();
+      const network = networkOf(address);
+      const allowed = network !== null && await this.run(() => this.record(network));
+      return new Response(JSON.stringify({ allowed }), {
+        headers: { 'Content-Type': 'application/json' }
+      });
+    } catch {
+      console.error('Relay limiter request failed');
+      return new Response('Relay limiter error', { status: 500 });
+    }
+  }
+
+  alarm() {
+    return this.run(() => this.expire());
+  }
+
+  // Runs operations one after another; a failed one does not affect the next
+  run(operation) {
+    const result = this.queue.then(operation);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  // Records a request if both limits allow one
+  async record(network) {
+    const now = Date.now();
+    const data = await this.load(now);
+    if (data.requests.length >= RELAY_TOTAL_LIMIT) return false;
+
+    // The network's hash differs under each salt that is still kept
+    const hashes = await Promise.all(data.salts.map((salt) => hashNetwork(salt.value, network)));
+    const fromNetwork = data.requests.filter((entry) => hashes.includes(entry.hash));
+    if (fromNetwork.length >= RELAY_ADDRESS_LIMIT) return false;
+
+    let salt = data.salts.find((s) => now - s.createdAt < RELAY_SALT_LIFETIME_MS);
+    if (!salt) {
+      salt = { value: toHex(crypto.getRandomValues(new Uint8Array(16))), createdAt: now };
+      data.salts.push(salt);
+    }
+    data.requests.push({ time: now, hash: await hashNetwork(salt.value, network) });
+
+    await this.save(data);
+    return true;
+  }
+
+  async expire() {
+    const data = await this.load(Date.now());
+
+    if (data.salts.length === 0 && data.requests.length === 0) {
+      await this.state.storage.deleteAll();
+      return;
+    }
+
+    await this.save(data);
+  }
+
+  // The stored record without its expired parts
+  async load(now) {
+    const stored = await this.state.storage.get(RELAY_STATE_KEY);
+    const { salts = [], requests = [] } = stored ?? {};
+
+    return {
+      // A salt outlives its use by one address window, as its hashes do
+      salts: salts.filter(
+        (salt) => now - salt.createdAt < RELAY_SALT_LIFETIME_MS + RELAY_ADDRESS_WINDOW_MS
+      ),
+      requests: requests
+        .filter((entry) => now - entry.time < RELAY_TOTAL_WINDOW_MS)
+        .map(({ time, hash }) => ({ time, hash: now - time < RELAY_ADDRESS_WINDOW_MS ? hash : null })),
+    };
+  }
+
+  // The alarm is set first, so stored data always has one
+  async save(data) {
+    await this.state.storage.setAlarm(nextExpiry(data));
+    await this.state.storage.put(RELAY_STATE_KEY, data);
+  }
+}
+
+// When the first hash, entry or salt of a non-empty record expires
+function nextExpiry({ salts, requests }) {
+  return Math.min(
+    ...salts.map((salt) => salt.createdAt + RELAY_SALT_LIFETIME_MS + RELAY_ADDRESS_WINDOW_MS),
+    ...requests.map(
+      ({ time, hash }) => time + (hash === null ? RELAY_TOTAL_WINDOW_MS : RELAY_ADDRESS_WINDOW_MS)
+    )
+  );
+}
+
+function toHex(bytes) {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashNetwork(salt, network) {
+  const data = new TextEncoder().encode(salt + network);
+  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
+}
+
+// The network an address is counted under: an IPv4 address, or the first
+// 64 bits of an IPv6 address. Null if it is not one valid IP address.
+function networkOf(address) {
+  if (typeof address !== 'string') return null;
+  if (!address.includes(':')) return parseIPv4(address)?.join('.') ?? null;
+
+  const groups = parseIPv6(address);
+  if (!groups) return null;
+
+  // IPv4-mapped (::ffff:0:0/96)
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    return [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join('.');
+  }
+
+  return `${groups.slice(0, 4).map((group) => group.toString(16)).join(':')}::/64`;
+}
+
+// Four numbers, or null
+function parseIPv4(text) {
+  const parts = text.split('.');
+  const valid = parts.length === 4 &&
+    parts.every((part) => /^[0-9]{1,3}$/.test(part) && Number(part) <= 255);
+  return valid ? parts.map(Number) : null;
+}
+
+// Eight 16-bit numbers, or null
+function parseIPv6(text) {
+  let hex = text;
+
+  // A dotted IPv4 ending stands for the last two groups
+  if (text.includes('.')) {
+    const start = text.lastIndexOf(':') + 1;
+    const v4 = parseIPv4(text.slice(start));
+    if (!v4) return null;
+    const [a, b, c, d] = v4;
+    hex = `${text.slice(0, start)}${(a * 256 + b).toString(16)}:${(c * 256 + d).toString(16)}`;
+  }
+
+  const halves = hex.split('::');
+  if (halves.length > 2) return null;
+  const [head, tail] = halves.map((half) => (half === '' ? [] : half.split(':')));
+
+  // "::" stands for at least one zero group
+  const missing = 8 - head.length - (tail?.length ?? 0);
+  if (tail ? missing < 1 : missing !== 0) return null;
+
+  const groups = [...head, ...Array(missing).fill('0'), ...(tail ?? [])];
+  if (!groups.every((group) => /^[0-9a-f]{1,4}$/i.test(group))) return null;
+  return groups.map((group) => parseInt(group, 16));
+}
+
+// The limiter's `allowed` value; undefined if its status is not OK.
+// The address travels only in the body.
+async function fetchRelayAnswer(env, address) {
+  const limiter = env.RELAY_LIMITER.get(env.RELAY_LIMITER.idFromName(RELAY_LIMITER_NAME));
+  const response = await limiter.fetch('https://relay-limiter/', {
+    method: 'POST',
+    body: JSON.stringify({ address }),
+  });
+  if (!response.ok) return undefined;
+  return (await response.json())?.allowed;
 }
 
 // Strings are measured in UTF-8 bytes, which are never fewer than their length

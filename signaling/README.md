@@ -53,6 +53,23 @@ The room sends TURN credentials only to a socket that has joined.
 - A request that takes longer than 5 seconds is given up.
 - Missing credentials do not stop a join.
 
+All rooms also share one limiter:
+
+- It allows at most 20 requests per hour per client network address (IPv6 addresses are grouped by
+  /64), and at most 500 requests in any 24 hours across all rooms. Failed requests count.
+- The room waits at most 1 second for its answer.
+- Over a limit, or without an answer, the join works and `iceServers` is null.
+- The room's own limit is checked first. A join that the shared limiter refuses still counts for
+  its room.
+- The address is the one Cloudflare reports in `CF-Connecting-IP`. Without a valid one, no
+  credentials are requested.
+
+The shared limiter stores:
+
+- a hash of the network address made with a random salt that changes daily, for about an hour;
+- the time of each request, for about 24 hours;
+- each salt, for about 25 hours.
+
 `/turn-credentials` no longer exists. Every request to it gets status 410 with `{"error":"Gone"}`.
 
 ## Limits

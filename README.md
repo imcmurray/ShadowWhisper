@@ -127,7 +127,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 
 | Who | What they can see |
 |-----|-------------------|
-| Signaling server | Your room code, peer IDs and connection details, including IP addresses. Its logs contain the room size, and no room codes or peer IDs. It keeps the times of relay credential requests for about an hour. |
+| Signaling server | Your room code, peer IDs and connection details, including IP addresses. Its logs contain the room size, and no room codes or peer IDs. It keeps the times of relay credential requests for about 24 hours, and for about an hour a hash of your network address, made with a random salt that changes daily. |
 | STUN and TURN servers | Your IP address. A TURN relay also carries the encrypted traffic. |
 | Participants | Your messages and your IP address. Participants can see each other's IP address. |
 
@@ -146,7 +146,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 - Messages are limited to 500 characters
 - Messages are limited to 5 per second per sender
 
-Each receiving browser applies both limits. The signaling server accepts at most 20 peers per room, messages up to 64 KB, 1000 messages per 10 seconds per connection, and 40 relay credential requests per hour per room.
+Each receiving browser applies both limits. The signaling server accepts at most 20 peers per room, messages up to 64 KB, 1000 messages per 10 seconds per connection, and 40 relay credential requests per hour per room. Across all rooms, relay credential requests are also limited to 20 per hour per network address and 500 in any 24 hours in total. Over a relay credential limit, people can still join, without the relay.
 
 ---
 
