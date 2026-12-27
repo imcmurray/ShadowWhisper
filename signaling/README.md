@@ -50,9 +50,39 @@ The room sends TURN credentials only to a socket that has joined.
 - Each room makes at most 40 credential requests to Cloudflare per hour. Failed requests count.
   The times of these requests are stored for about an hour.
 - A request that takes longer than 5 seconds is given up.
-- A join always succeeds, with or without credentials.
+- Missing credentials do not stop a join.
 
 `/turn-credentials` no longer exists. Every request to it gets status 410 with `{"error":"Gone"}`.
+
+## Limits
+
+- A peer ID is 1 to 64 letters (A-Z, a-z), digits or hyphens.
+- A room holds at most 20 peers, with one entry per peer ID.
+- A message is at most 64 KB (65,536 bytes of UTF-8).
+- Each connection may send 1000 messages in any 10 seconds. Every message counts. This leaves room for a joiner to send an offer and about 50 candidates to each of 19 others.
+
+Errors are sent as `{ "type": "error", "message": "..." }`:
+
+| Message | When | Connection |
+|---|---|---|
+| `Missing peerId` | `join` has no `peerId`, or it is null or empty | stays open |
+| `Invalid peerId` | `peerId` is not in the format above | stays open |
+| `Already joined` | the connection has joined, or its join is waiting | stays open |
+| `Peer ID already in use` | the ID is in the room and `rejoinToken` does not match | stays open |
+| `Room is full` | the room has 20 peers | closed |
+| `Not joined yet` | signaling before joining | stays open |
+| `Peer not found` | the target is not in the room or cannot be reached | stays open |
+
+The server closes connections with these codes:
+
+| Code | Reason | When |
+|---|---|---|
+| 1008 | `Room is full` | after the error message of the same text |
+| 1008 | `Too many messages` | over the message rate |
+| 1009 | `Message too large` | over the message size |
+| 1000 | `Replaced by a newer connection` | another connection rejoined with the token |
+
+Logs contain fixed text, counts and HTTP status codes.
 
 ## Test
 
@@ -83,8 +113,19 @@ A second `join` on the same socket gets `{ "type": "error", "message": "Already 
 
 ### Receive Peer List
 ```json
-{ "type": "peers", "peers": ["peer-id-1", "peer-id-2"] }
+{ "type": "peers", "peers": ["peer-id-1", "peer-id-2"], "rejoinToken": "random-string" }
 ```
+
+### Rejoin
+Each accepted join gets a new `rejoinToken`, sent only to the peer that joined. While a peer ID is
+in the room, a new connection can take its place by sending the token:
+```json
+{ "type": "join", "peerId": "uuid-here", "rejoinToken": "random-string" }
+```
+The old connection is closed, the others get `peer-left` and then `peer-joined`, and the old token
+stops working. Once the ID has left the room, it can be joined without a token.
+
+The web client does not send `rejoinToken`. A page reload joins with a new peer ID.
 
 ### Send Offer/Answer
 ```json

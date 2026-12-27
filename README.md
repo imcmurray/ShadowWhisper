@@ -127,7 +127,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 
 | Who | What they can see |
 |-----|-------------------|
-| Signaling server | Your room code, peer IDs and connection details, including IP addresses. It logs peer IDs and room size. It keeps the times of relay credential requests for about an hour. |
+| Signaling server | Your room code, peer IDs and connection details, including IP addresses. Its logs contain the room size, and no room codes or peer IDs. It keeps the times of relay credential requests for about an hour. |
 | STUN and TURN servers | Your IP address. A TURN relay also carries the encrypted traffic. |
 | Participants | Your messages and your IP address. Participants can see each other's IP address. |
 
@@ -136,7 +136,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 - There is no app-level encryption. Messages are encrypted only by WebRTC while in transit.
 - Connection fingerprints are not verified, so you must trust the signaling server not to interfere with connection setup.
 - Room codes are generated at random, and anyone who has one can join.
-- Approval mode, removing a participant, ending a room and the 20-participant limit are not enforced between browsers.
+- Approval mode, removing a participant and ending a room are not enforced between browsers.
 - Hidden messages are not securely erased, and participants can copy or screenshot them.
 - Screen blur does not stop screenshots or screen recording.
 - Shadow mode is only a badge. It adds no protection.
@@ -146,7 +146,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 - Messages are limited to 500 characters
 - Messages are limited to 5 per second per sender
 
-Each receiving browser applies both limits. The signaling server does not limit joins or messages, only relay credential requests, to 40 per hour per room.
+Each receiving browser applies both limits. The signaling server accepts at most 20 peers per room, messages up to 64 KB, 1000 messages per 10 seconds per connection, and 40 relay credential requests per hour per room.
 
 ---
 

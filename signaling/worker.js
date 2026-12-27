@@ -10,6 +10,14 @@ const TURN_TIMEOUT_MS = 5000;
 const TURN_REQUEST_LIMIT = 40;
 const TURN_REQUEST_WINDOW_MS = 3600000;
 const TURN_REQUESTS_KEY = 'turnRequests';
+const MAX_PEERS = 20;
+const MAX_MESSAGE_BYTES = 65536;
+// A joiner sends one offer and its network candidates to each of up to
+// MAX_PEERS - 1 = 19 others. 1000 allows about 50 candidates per peer:
+// 19 * (1 + 50) + 1 join = 970. A simple network has about 10 per peer.
+const MESSAGE_LIMIT = 1000;
+const MESSAGE_WINDOW_MS = 10000;
+const PEER_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
 // Main worker - routes requests to the appropriate room Durable Object
 export default {
@@ -76,7 +84,7 @@ export class SignalingRoom {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.peers = new Map(); // peerId -> { ws, id }
+    this.peers = new Map(); // peerId -> { id, ws, pending, closed, token, messageTimes }
     this.turnRequests = []; // start times of credential requests, epoch ms
     this.turnRequestsLoad = null;
   }
@@ -102,24 +110,16 @@ export class SignalingRoom {
     };
 
     server.addEventListener('message', (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        Promise.resolve(this.handleMessage(peer, message)).catch(() => {
-          console.error('Message handling failed');
-        });
-      } catch {
-        // No error object: JSON parse errors quote the input
-        console.error('Invalid message');
-      }
+      this.receive(peer, event.data);
     });
 
     server.addEventListener('close', () => {
-      this.handleDisconnect(peer);
+      this.drop(peer);
     });
 
     server.addEventListener('error', () => {
       console.error('WebSocket error');
-      this.handleDisconnect(peer);
+      this.drop(peer);
     });
 
     return new Response(null, {
@@ -128,7 +128,47 @@ export class SignalingRoom {
     });
   }
 
+  // Raw socket data: rate, size, parse, then handle
+  receive(peer, data) {
+    if (peer.closed) return;
+
+    // Sliding window; the socket closes on overflow, so the list stays short
+    const now = Date.now();
+    const times = (peer.messageTimes ?? []).filter((time) => now - time < MESSAGE_WINDOW_MS);
+    times.push(now);
+    peer.messageTimes = times;
+    if (times.length > MESSAGE_LIMIT) {
+      this.closePeer(peer, 1008, 'Too many messages');
+      return;
+    }
+
+    if (isTooLarge(data)) {
+      this.closePeer(peer, 1009, 'Message too large');
+      return;
+    }
+
+    let message;
+    try {
+      if (typeof data !== 'string') throw new TypeError();
+      message = JSON.parse(data);
+    } catch {
+      // No error object: JSON parse errors quote the input
+      console.error('Invalid message');
+      return;
+    }
+
+    Promise.resolve(this.handleMessage(peer, message)).catch(() => {
+      console.error('Message handling failed');
+    });
+  }
+
   handleMessage(peer, message) {
+    if (peer.closed) return;
+    if (message === null || typeof message !== 'object' || Array.isArray(message)) {
+      console.log('Invalid message');
+      return;
+    }
+
     switch (message.type) {
       case 'join':
         return this.handleJoin(peer, message);
@@ -146,17 +186,24 @@ export class SignalingRoom {
   }
 
   async handleJoin(peer, message) {
-    const { peerId } = message;
+    const { peerId, rejoinToken } = message;
 
-    if (!peerId) {
-      peer.ws.send(JSON.stringify({ type: 'error', message: 'Missing peerId' }));
+    if (peerId === undefined || peerId === null || peerId === '') {
+      this.sendError(peer, 'Missing peerId');
+      return;
+    }
+
+    if (typeof peerId !== 'string' || !PEER_ID_PATTERN.test(peerId)) {
+      this.sendError(peer, 'Invalid peerId');
       return;
     }
 
     if (peer.id || peer.pending) {
-      peer.ws.send(JSON.stringify({ type: 'error', message: 'Already joined' }));
+      this.sendError(peer, 'Already joined');
       return;
     }
+
+    if (this.refuseJoin(peer, peerId, rejoinToken)) return;
 
     // The peer is not in the room until the credentials are settled
     const attempt = {};
@@ -167,79 +214,144 @@ export class SignalingRoom {
     if (peer.pending !== attempt) return;
     peer.pending = null;
 
+    // The room may have changed while waiting
+    if (this.refuseJoin(peer, peerId, rejoinToken)) return;
+
     // No await from here on
-    peer.id = peerId;
+    const token = crypto.randomUUID();
+    const others = [...this.peers.keys()].filter((id) => id !== peerId);
 
-    // Get existing peers before adding new one
-    const existingPeers = Array.from(this.peers.keys());
+    if (!this.send(peer, { type: 'ice-servers', iceServers }) ||
+        !this.send(peer, { type: 'peers', peers: others, rejoinToken: token })) {
+      this.drop(peer);
+      return;
+    }
 
-    // Add peer to room
-    this.peers.set(peerId, peer);
+    const holder = this.peers.get(peerId);
+    if (holder) {
+      this.closePeer(holder, 1000, 'Replaced by a newer connection');
 
-    peer.ws.send(JSON.stringify({ type: 'ice-servers', iceServers }));
-
-    // Send list of existing peers to the new joiner
-    peer.ws.send(JSON.stringify({
-      type: 'peers',
-      peers: existingPeers
-    }));
-
-    // Notify existing peers about the new joiner
-    for (const [existingPeerId, existingPeer] of this.peers) {
-      if (existingPeerId !== peerId) {
-        existingPeer.ws.send(JSON.stringify({
-          type: 'peer-joined',
-          peerId: peerId
-        }));
+      // The joiner also hears about listed peers removed during the replacement
+      for (const id of others) {
+        if (!this.peers.has(id) && !this.send(peer, { type: 'peer-left', peerId: id })) {
+          this.drop(peer);
+          return;
+        }
       }
     }
 
-    console.log(`Peer ${peerId} joined. Room size: ${this.peers.size}`);
+    peer.id = peerId;
+    peer.token = token;
+    this.peers.set(peerId, peer);
+    console.log(`Peer joined. Room size: ${this.peers.size}`);
+
+    this.broadcast({ type: 'peer-joined', peerId }, peer);
+  }
+
+  // Sends the error and returns true if the room cannot take this join
+  refuseJoin(peer, peerId, rejoinToken) {
+    const holder = this.peers.get(peerId);
+
+    if (holder) {
+      if (typeof rejoinToken === 'string' && rejoinToken === holder.token) return false;
+      this.sendError(peer, 'Peer ID already in use');
+      return true;
+    }
+
+    if (this.peers.size >= MAX_PEERS) {
+      this.sendError(peer, 'Room is full');
+      this.closePeer(peer, 1008, 'Room is full');
+      return true;
+    }
+
+    return false;
   }
 
   handleSignaling(peer, message) {
     if (!peer.id) {
-      peer.ws.send(JSON.stringify({ type: 'error', message: 'Not joined yet' }));
+      this.sendError(peer, 'Not joined yet');
       return;
     }
 
     const targetPeer = this.peers.get(message.targetPeerId);
     if (!targetPeer) {
-      peer.ws.send(JSON.stringify({
-        type: 'error',
-        message: `Peer ${message.targetPeerId} not found`
-      }));
+      this.sendError(peer, 'Peer not found');
       return;
     }
 
     // Relay the message to the target peer
-    targetPeer.ws.send(JSON.stringify({
-      type: message.type,
-      fromPeerId: peer.id,
-      payload: message.payload
-    }));
+    let delivered;
+    try {
+      delivered = this.send(targetPeer, {
+        type: message.type,
+        fromPeerId: peer.id,
+        payload: message.payload
+      });
+    } catch {
+      // The payload is nested too deeply to serialize
+      console.error('Invalid message');
+      return;
+    }
+
+    if (!delivered) {
+      this.drop(targetPeer);
+      this.sendError(peer, 'Peer not found');
+    }
   }
 
   handleDisconnect(peer) {
     // Abandon a join that is still waiting
     peer.pending = null;
 
-    if (!peer.id) return;
-
-    // Remove peer from room
-    this.peers.delete(peer.id);
-
-    // Notify remaining peers
-    for (const [, remainingPeer] of this.peers) {
-      remainingPeer.ws.send(JSON.stringify({
-        type: 'peer-left',
-        peerId: peer.id
-      }));
-    }
-
-    console.log(`Peer ${peer.id} left. Room size: ${this.peers.size}`);
-
+    const { id } = peer;
+    if (!id) return;
     peer.id = null;
+
+    // The entry for this ID may belong to another socket
+    if (this.peers.get(id) !== peer) return;
+
+    this.peers.delete(id);
+    console.log(`Peer left. Room size: ${this.peers.size}`);
+    this.broadcast({ type: 'peer-left', peerId: id });
+  }
+
+  // False if the socket's send throws
+  send(peer, message) {
+    const data = JSON.stringify(message);
+    try {
+      peer.ws.send(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  sendError(peer, message) {
+    if (!this.send(peer, { type: 'error', message })) this.drop(peer);
+  }
+
+  // Sends to all, then removes the peers whose send failed
+  broadcast(message, exceptPeer) {
+    const failed = [];
+    for (const peer of this.peers.values()) {
+      if (peer !== exceptPeer && !this.send(peer, message)) failed.push(peer);
+    }
+    for (const peer of failed) this.drop(peer);
+  }
+
+  // For a socket that is closed: marks it and removes it from the room
+  drop(peer) {
+    peer.closed = true;
+    this.handleDisconnect(peer);
+  }
+
+  closePeer(peer, code, reason) {
+    this.drop(peer);
+    try {
+      peer.ws.close(code, reason);
+    } catch {
+      console.error('WebSocket close failed');
+    }
   }
 
   // Credentials for one join, or null. Never rejects.
@@ -303,6 +415,13 @@ export class SignalingRoom {
     // Read again: a join may have recorded a request during the put
     await this.state.storage.setAlarm(Math.max(...this.turnRequests) + TURN_REQUEST_WINDOW_MS);
   }
+}
+
+// Strings are measured in UTF-8 bytes, which are never fewer than their length
+function isTooLarge(data) {
+  if (typeof data !== 'string') return (data?.byteLength ?? data?.size) > MAX_MESSAGE_BYTES;
+  return data.length > MAX_MESSAGE_BYTES ||
+    new TextEncoder().encode(data).length > MAX_MESSAGE_BYTES;
 }
 
 /**
