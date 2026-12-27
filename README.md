@@ -121,13 +121,13 @@ signaling/                    # Signaling server (Cloudflare Worker)
 2. The server relays WebRTC offers, answers and ICE candidates between the participants.
 3. The browsers open data channels to each other, one connection per pair. Chat messages travel over these and do not pass through the signaling server.
 
-Google STUN servers are always configured. A Cloudflare TURN relay is added when credentials are available.
+Google STUN servers are always configured. A Cloudflare TURN relay is added when credentials are available. Credentials are given only after joining a room and last 2 hours.
 
 ### Who Can See What
 
 | Who | What they can see |
 |-----|-------------------|
-| Signaling server | Your room code, peer IDs and connection details, including IP addresses. It logs peer IDs and room size. |
+| Signaling server | Your room code, peer IDs and connection details, including IP addresses. It logs peer IDs and room size. It keeps the times of relay credential requests for about an hour. |
 | STUN and TURN servers | Your IP address. A TURN relay also carries the encrypted traffic. |
 | Participants | Your messages and your IP address. Participants can see each other's IP address. |
 
@@ -147,7 +147,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 - Messages are limited to 500 characters
 - Messages are limited to 5 per second per sender
 
-Each receiving browser applies both limits. The signaling server has no rate limiting.
+Each receiving browser applies both limits. The signaling server does not limit joins or messages, only relay credential requests, to 40 per hour per room.
 
 ---
 
@@ -163,6 +163,9 @@ Each receiving browser applies both limits. The signaling server has no rate lim
 ## 🧪 Testing
 
 - `test/honest_claims_test.dart` - checks that the app's claims match what it does. Run with `flutter test`.
+- `test/p2p_manager_ice_servers_test.dart` - checks how the client gets and uses relay credentials. Run with `flutter test`.
+- `signaling/worker.test.js` - tests for the signaling worker. Run with `node --test signaling/worker.test.js`.
+- `test/signaling_worker_test.dart` - runs the worker tests as part of `flutter test`, which therefore needs Node.js.
 - 10 dual-browser Playwright specs in `tests/e2e/dual-browser/specs/`. Run with `./tests/e2e/run-dual-tests.sh` against a running app.
 - Older one-off `test-*.js` scripts in the repository root.
 

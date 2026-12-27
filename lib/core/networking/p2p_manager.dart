@@ -1,12 +1,25 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:collection';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
-import 'package:http/http.dart' as http;
 
 import 'p2p_message.dart';
 import 'peer_connection.dart';
 import 'signaling_client.dart';
+
+/// Creates the signaling client for a room.
+typedef SignalingClientFactory = SignalingClient Function(String serverUrl);
+
+/// Creates the connection to one peer.
+typedef PeerConnectionFactory = PeerConnection Function({
+  required String peerId,
+  required String localPeerId,
+  required OnMessageCallback onMessage,
+  required OnIceCandidateCallback onIceCandidate,
+  OnConnectionStateCallback? onConnectionState,
+  OnDataChannelOpenCallback? onDataChannelOpen,
+  Map<String, dynamic>? iceServers,
+});
 
 /// Manages P2P connections for a room.
 class P2PManager {
@@ -29,45 +42,41 @@ class P2PManager {
   final _connectionStateController = StreamController<P2PConnectionEvent>.broadcast();
   StreamSubscription<SignalingMessage>? _signalingSubscription;
 
-  P2PManager({required this.signalingServerUrl});
+  /// How long to wait for relay credentials before using STUN only.
+  static const Duration iceServersTimeout = Duration(seconds: 3);
 
-  /// Fetch TURN credentials from the signaling server.
-  Future<Map<String, dynamic>?> _fetchTurnCredentials() async {
-    try {
-      // Convert WebSocket URL to HTTP URL for credentials endpoint
-      final httpUrl = signalingServerUrl
-          .replaceFirst('wss://', 'https://')
-          .replaceFirst('ws://', 'http://');
-      final baseUrl = httpUrl.endsWith('/') ? httpUrl.substring(0, httpUrl.length - 1) : httpUrl;
+  final SignalingClientFactory _signalingClientFactory;
+  final PeerConnectionFactory _peerConnectionFactory;
 
-      final response = await http.get(Uri.parse('$baseUrl/turn-credentials'));
+  // Signaling messages are kept until the credential wait ends, then handled
+  // one at a time.
+  final Queue<SignalingMessage> _signalingQueue = Queue<SignalingMessage>();
+  Timer? _iceServersTimer;
+  bool _iceServersWaitOver = false;
+  bool _handlingQueue = false;
+  int _session = 0; // changes on join and leave, so old work stops
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        return _buildIceServersConfig(data);
-      } else {
-        // TURN credentials unavailable - will fallback to STUN
-        return null;
-      }
-    } catch (_) {
-      // Network error fetching TURN credentials - will fallback to STUN
+  P2PManager({
+    required this.signalingServerUrl,
+    SignalingClientFactory? signalingClientFactory,
+    PeerConnectionFactory? peerConnectionFactory,
+  })  : _signalingClientFactory = signalingClientFactory ??
+            ((serverUrl) => SignalingClient(serverUrl: serverUrl)),
+        _peerConnectionFactory = peerConnectionFactory ?? PeerConnection.new;
+
+  /// Build the ICE configuration, or null (STUN only) if the credentials are
+  /// missing or malformed.
+  Map<String, dynamic>? _buildIceServersConfig(Map<String, dynamic>? iceServers) {
+    final urls = iceServers?['urls'];
+    final username = iceServers?['username'];
+    final credential = iceServers?['credential'];
+
+    if (urls is! List ||
+        urls.isEmpty ||
+        urls.any((url) => url is! String) ||
+        username is! String ||
+        credential is! String) {
       return null;
-    }
-  }
-
-  /// Build ICE servers configuration from Cloudflare TURN response.
-  Map<String, dynamic> _buildIceServersConfig(Map<String, dynamic> turnData) {
-    final iceServers = turnData['iceServers'] as Map<String, dynamic>?;
-    if (iceServers == null) {
-      return defaultWebRtcConfiguration;
-    }
-
-    final urls = iceServers['urls'] as List<dynamic>?;
-    final username = iceServers['username'] as String?;
-    final credential = iceServers['credential'] as String?;
-
-    if (urls == null || urls.isEmpty) {
-      return defaultWebRtcConfiguration;
     }
 
     return {
@@ -110,14 +119,28 @@ class P2PManager {
     _localRoomName = roomName;
     _isCreator = isCreator;
 
-    // Fetch TURN credentials before connecting (fallback to STUN if unavailable)
-    _iceServersConfig = await _fetchTurnCredentials();
+    _resetSignalingState();
+    final session = _session;
 
-    _signalingClient = SignalingClient(serverUrl: signalingServerUrl);
+    _signalingClient = _signalingClientFactory(signalingServerUrl);
 
-    _signalingSubscription = _signalingClient!.messages.listen(_handleSignalingMessage);
+    _signalingSubscription = _signalingClient!.messages.listen(_onSignalingMessage);
 
     await _signalingClient!.connect(roomCode, peerId);
+
+    // The room sends relay credentials after the join; don't wait for long
+    if (session != _session || _iceServersWaitOver) return;
+    _iceServersTimer = Timer(iceServersTimeout, _endIceServersWait);
+  }
+
+  void _resetSignalingState() {
+    _session++;
+    _iceServersTimer?.cancel();
+    _iceServersTimer = null;
+    _iceServersWaitOver = false;
+    _iceServersConfig = null;
+    _signalingQueue.clear();
+    _handlingQueue = false;
   }
 
   /// Send a chat message to all connected peers.
@@ -191,6 +214,9 @@ class P2PManager {
 
   /// Leave the room and disconnect from all peers.
   Future<void> leaveRoom() async {
+    // Before any await: nothing kept is handled after leaving
+    _resetSignalingState();
+
     // Clean up typing debounce timer - PERF FIX 2.3
     _typingDebounceTimer?.cancel();
     _typingDebounceTimer = null;
@@ -206,21 +232,61 @@ class P2PManager {
     _signalingClient?.dispose();
     _signalingClient = null;
 
-    for (final peer in _peers.values) {
+    final peers = _peers.values.toList();
+    _peers.clear();
+    for (final peer in peers) {
       await peer.close();
     }
-    _peers.clear();
 
     _localPeerId = null;
     _localDisplayName = null;
   }
 
-  void _handleSignalingMessage(SignalingMessage message) async {
+  void _onSignalingMessage(SignalingMessage message) {
+    if (message.type == SignalingMessageType.iceServers) {
+      // Too late once the wait has ended: the session keeps its configuration
+      if (_iceServersWaitOver) return;
+      _iceServersConfig = _buildIceServersConfig(message.iceServers);
+      _endIceServersWait();
+      return;
+    }
+
+    _signalingQueue.add(message);
+    _handleSignalingQueue();
+  }
+
+  void _endIceServersWait() {
+    _iceServersTimer?.cancel();
+    _iceServersTimer = null;
+    _iceServersWaitOver = true;
+    _handleSignalingQueue();
+  }
+
+  Future<void> _handleSignalingQueue() async {
+    if (!_iceServersWaitOver || _handlingQueue) return;
+    _handlingQueue = true;
+    final session = _session;
+
+    while (session == _session && _signalingQueue.isNotEmpty) {
+      try {
+        await _handleSignalingMessage(_signalingQueue.removeFirst());
+      } catch (_) {
+        // One bad message must not stop the ones after it
+      }
+    }
+
+    if (session == _session) _handlingQueue = false;
+  }
+
+  Future<void> _handleSignalingMessage(SignalingMessage message) async {
+    final session = _session;
+
     switch (message.type) {
       case SignalingMessageType.peers:
         // We received the list of existing peers - initiate connections to them
         if (message.peers != null) {
           for (final peerId in message.peers!) {
+            if (session != _session) return;
             await _initiateConnection(peerId);
           }
         }
@@ -264,6 +330,10 @@ class P2PManager {
         }
         break;
 
+      case SignalingMessageType.iceServers:
+        // Handled on arrival, never queued
+        break;
+
       case SignalingMessageType.error:
         // Signaling error - connection may fail but no logging in production
         break;
@@ -274,7 +344,8 @@ class P2PManager {
     // Don't connect to self or existing peers
     if (peerId == _localPeerId || _peers.containsKey(peerId) || _localPeerId == null) return;
 
-    final peerConnection = PeerConnection(
+    final session = _session;
+    final peerConnection = _peerConnectionFactory(
       peerId: peerId,
       localPeerId: _localPeerId!,
       onMessage: _handlePeerMessage,
@@ -292,9 +363,15 @@ class P2PManager {
 
     _peers[peerId] = peerConnection;
     await peerConnection.initialize();
+    if (session != _session) {
+      // Left while initializing: close what initialize() has just created
+      await peerConnection.close();
+      return;
+    }
 
     // Create and send offer
     final offer = await peerConnection.createOffer();
+    if (session != _session) return;
     _signalingClient?.sendOffer(peerId, offer);
 
     _connectionStateController.add(P2PConnectionEvent(
@@ -307,6 +384,8 @@ class P2PManager {
     // Don't handle offers from self
     if (_localPeerId == null || peerId == _localPeerId) return;
 
+    final session = _session;
+
     // Glare resolution: if we already have a connection to this peer, use tie-breaker
     // The peer with the lexicographically lower ID becomes the initiator
     if (_peers.containsKey(peerId)) {
@@ -316,13 +395,14 @@ class P2PManager {
       } else {
         // They have lower ID, they should be initiator - abandon our connection
         await _peers[peerId]?.close();
+        if (session != _session) return;
         _peers.remove(peerId);
       }
     }
 
     // Create peer connection if it doesn't exist
     if (!_peers.containsKey(peerId)) {
-      final peerConnection = PeerConnection(
+      final peerConnection = _peerConnectionFactory(
         peerId: peerId,
         localPeerId: _localPeerId!,
         onMessage: _handlePeerMessage,
@@ -340,6 +420,10 @@ class P2PManager {
 
       _peers[peerId] = peerConnection;
       await peerConnection.initialize();
+      if (session != _session) {
+        await peerConnection.close();
+        return;
+      }
     }
 
     final offer = RTCSessionDescription(
@@ -348,6 +432,7 @@ class P2PManager {
     );
 
     final answer = await _peers[peerId]!.handleOffer(offer);
+    if (session != _session) return;
     _signalingClient?.sendAnswer(peerId, answer);
   }
 

@@ -12,6 +12,7 @@ enum SignalingMessageType {
   offer,
   answer,
   iceCandidate,
+  iceServers,
   error,
 }
 
@@ -22,6 +23,7 @@ class SignalingMessage {
   final List<String>? peers;
   final Map<String, dynamic>? payload;
   final String? error;
+  final Map<String, dynamic>? iceServers;
 
   SignalingMessage({
     required this.type,
@@ -29,6 +31,7 @@ class SignalingMessage {
     this.peers,
     this.payload,
     this.error,
+    this.iceServers,
   });
 
   factory SignalingMessage.fromJson(Map<String, dynamic> json) {
@@ -54,6 +57,9 @@ class SignalingMessage {
       case 'ice-candidate':
         type = SignalingMessageType.iceCandidate;
         break;
+      case 'ice-servers':
+        type = SignalingMessageType.iceServers;
+        break;
       case 'error':
         type = SignalingMessageType.error;
         break;
@@ -61,8 +67,11 @@ class SignalingMessage {
         type = SignalingMessageType.error;
     }
 
+    final iceServers = json['iceServers'];
+
     return SignalingMessage(
       type: type,
+      iceServers: iceServers is Map<String, dynamic> ? iceServers : null,
       peerId: json['peerId'] as String? ?? json['fromPeerId'] as String?,
       peers: (json['peers'] as List<dynamic>?)?.cast<String>(),
       payload: json['payload'] as Map<String, dynamic>?,
@@ -108,8 +117,9 @@ class SignalingClient {
           final json = jsonDecode(data as String) as Map<String, dynamic>;
           final message = SignalingMessage.fromJson(json);
           _messageController.add(message);
-        } catch (error) {
-          print('Error parsing signaling message: $error');
+        } catch (_) {
+          // No error object: parse errors quote the input
+          print('Error parsing signaling message');
         }
       },
       onError: (error) {

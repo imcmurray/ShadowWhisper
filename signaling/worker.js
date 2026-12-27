@@ -5,6 +5,12 @@
  * Each room is a Durable Object instance ensuring all peers share state.
  */
 
+const TURN_TTL_SECONDS = 7200;
+const TURN_TIMEOUT_MS = 5000;
+const TURN_REQUEST_LIMIT = 40;
+const TURN_REQUEST_WINDOW_MS = 3600000;
+const TURN_REQUESTS_KEY = 'turnRequests';
+
 // Main worker - routes requests to the appropriate room Durable Object
 export default {
   async fetch(request, env) {
@@ -17,9 +23,15 @@ export default {
       });
     }
 
-    // TURN credentials endpoint
+    // Removed endpoint: the room now sends credentials to joined peers
     if (url.pathname === '/turn-credentials') {
-      return generateTurnCredentials(env);
+      return new Response(JSON.stringify({ error: 'Gone' }), {
+        status: 410,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
     }
 
     // CORS preflight
@@ -65,6 +77,8 @@ export class SignalingRoom {
     this.state = state;
     this.env = env;
     this.peers = new Map(); // peerId -> { ws, id }
+    this.turnRequests = []; // start times of credential requests, epoch ms
+    this.turnRequestsLoad = null;
   }
 
   async fetch(request) {
@@ -90,9 +104,12 @@ export class SignalingRoom {
     server.addEventListener('message', (event) => {
       try {
         const message = JSON.parse(event.data);
-        this.handleMessage(peer, message);
-      } catch (error) {
-        console.error('Invalid message:', error);
+        Promise.resolve(this.handleMessage(peer, message)).catch(() => {
+          console.error('Message handling failed');
+        });
+      } catch {
+        // No error object: JSON parse errors quote the input
+        console.error('Invalid message');
       }
     });
 
@@ -100,8 +117,8 @@ export class SignalingRoom {
       this.handleDisconnect(peer);
     });
 
-    server.addEventListener('error', (error) => {
-      console.error('WebSocket error:', error);
+    server.addEventListener('error', () => {
+      console.error('WebSocket error');
       this.handleDisconnect(peer);
     });
 
@@ -114,8 +131,7 @@ export class SignalingRoom {
   handleMessage(peer, message) {
     switch (message.type) {
       case 'join':
-        this.handleJoin(peer, message);
-        break;
+        return this.handleJoin(peer, message);
       case 'offer':
       case 'answer':
       case 'ice-candidate':
@@ -125,11 +141,11 @@ export class SignalingRoom {
         this.handleDisconnect(peer);
         break;
       default:
-        console.log('Unknown message type:', message.type);
+        console.log('Unknown message type');
     }
   }
 
-  handleJoin(peer, message) {
+  async handleJoin(peer, message) {
     const { peerId } = message;
 
     if (!peerId) {
@@ -137,6 +153,21 @@ export class SignalingRoom {
       return;
     }
 
+    if (peer.id || peer.pending) {
+      peer.ws.send(JSON.stringify({ type: 'error', message: 'Already joined' }));
+      return;
+    }
+
+    // The peer is not in the room until the credentials are settled
+    const attempt = {};
+    peer.pending = attempt;
+    const iceServers = await this.getIceServers();
+
+    // Abandoned by a disconnect or leave while waiting
+    if (peer.pending !== attempt) return;
+    peer.pending = null;
+
+    // No await from here on
     peer.id = peerId;
 
     // Get existing peers before adding new one
@@ -144,6 +175,8 @@ export class SignalingRoom {
 
     // Add peer to room
     this.peers.set(peerId, peer);
+
+    peer.ws.send(JSON.stringify({ type: 'ice-servers', iceServers }));
 
     // Send list of existing peers to the new joiner
     peer.ws.send(JSON.stringify({
@@ -188,6 +221,9 @@ export class SignalingRoom {
   }
 
   handleDisconnect(peer) {
+    // Abandon a join that is still waiting
+    peer.pending = null;
+
     if (!peer.id) return;
 
     // Remove peer from room
@@ -205,12 +241,93 @@ export class SignalingRoom {
 
     peer.id = null;
   }
+
+  // Credentials for one join, or null. Never rejects.
+  async getIceServers() {
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return null;
+
+    try {
+      if (!(await this.reserveTurnRequest())) return null;
+    } catch {
+      console.error('TURN request limit storage failed');
+      return null;
+    }
+
+    return requestIceServers(this.env);
+  }
+
+  // Loads the stored request times once; concurrent callers share the load
+  loadTurnRequests() {
+    if (!this.turnRequestsLoad) {
+      this.turnRequestsLoad = this.state.storage.get(TURN_REQUESTS_KEY).then(
+        (stored) => {
+          this.turnRequests = stored || [];
+        },
+        (error) => {
+          this.turnRequestsLoad = null; // a later join may try again
+          throw error;
+        }
+      );
+    }
+    return this.turnRequestsLoad;
+  }
+
+  // Records a request if the sliding window allows one
+  async reserveTurnRequest() {
+    await this.loadTurnRequests();
+
+    // No await between the check and the recording
+    const now = Date.now();
+    const recent = this.turnRequests.filter((time) => now - time < TURN_REQUEST_WINDOW_MS);
+    if (recent.length >= TURN_REQUEST_LIMIT) return false;
+    recent.push(now);
+    this.turnRequests = recent;
+
+    await this.state.storage.put(TURN_REQUESTS_KEY, recent);
+    await this.state.storage.setAlarm(now + TURN_REQUEST_WINDOW_MS);
+    return true;
+  }
+
+  async alarm() {
+    await this.loadTurnRequests();
+
+    const now = Date.now();
+    this.turnRequests = this.turnRequests.filter((time) => now - time < TURN_REQUEST_WINDOW_MS);
+
+    if (this.turnRequests.length === 0) {
+      await this.state.storage.deleteAll();
+      return;
+    }
+
+    await this.state.storage.put(TURN_REQUESTS_KEY, this.turnRequests);
+    // Read again: a join may have recorded a request during the put
+    await this.state.storage.setAlarm(Math.max(...this.turnRequests) + TURN_REQUEST_WINDOW_MS);
+  }
 }
 
 /**
- * Generate short-lived TURN credentials from Cloudflare
+ * Request short-lived TURN credentials from Cloudflare.
+ * Resolves to { urls, username, credential } or null; never rejects.
  */
-async function generateTurnCredentials(env) {
+async function requestIceServers(env) {
+  const controller = new AbortController();
+  let timer;
+  // Raced, so the limit holds even if fetch ignores the signal
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, TURN_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([fetchIceServers(env, controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchIceServers(env, signal) {
   try {
     const response = await fetch(
       `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate`,
@@ -220,37 +337,29 @@ async function generateTurnCredentials(env) {
           'Authorization': `Bearer ${env.TURN_KEY_API_TOKEN}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ ttl: 86400 }),
+        body: JSON.stringify({ ttl: TURN_TTL_SECONDS }),
+        signal,
       }
     );
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('TURN API error:', response.status, errorText);
-      return new Response(JSON.stringify({ error: 'Failed to generate TURN credentials' }), {
-        status: 500,
-        headers: {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
+      console.error('TURN API error:', response.status);
+      return null;
     }
 
     const data = await response.json();
-    return new Response(JSON.stringify(data), {
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
-      },
-    });
-  } catch (error) {
-    console.error('TURN credentials error:', error);
-    return new Response(JSON.stringify({ error: 'Failed to generate TURN credentials' }), {
-      status: 500,
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
-      },
-    });
+    const { urls, username, credential } = data?.iceServers ?? {};
+    const isText = (value) => typeof value === 'string' && value !== '';
+
+    if (!Array.isArray(urls) || urls.length === 0 || !urls.every(isText) ||
+        !isText(username) || !isText(credential)) {
+      console.error('TURN API returned unusable credentials');
+      return null;
+    }
+
+    return { urls, username, credential };
+  } catch {
+    console.error('TURN credentials request failed');
+    return null;
   }
 }
