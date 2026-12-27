@@ -36,9 +36,23 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   }
 
   @override
+  void deactivate() {
+    // Clear typing status when leaving; ref can't be used in dispose()
+    if (_wasTyping) {
+      _wasTyping = false;
+      final peerId = ref.read(currentPeerIdProvider);
+      final room = ref.read(roomProvider.notifier);
+      ref.read(p2pProvider.notifier).sendTypingIndicator(false);
+      // Providers can't change while the widget tree is being updated
+      Future.microtask(() {
+        if (room.mounted) room.setTyping(peerId, false);
+      });
+    }
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
-    // Clear typing status when disposing
-    _setTypingStatus(false);
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
     _focusNode.dispose();
@@ -106,11 +120,22 @@ class _ChatInputState extends ConsumerState<ChatInput> {
     final messageId = _uuid.v4();
 
     // Add message to the local messages provider
-    ref.read(messagesProvider.notifier).addMessage(
+    final added = ref.read(messagesProvider.notifier).addMessage(
+      messageId: messageId,
       senderPeerId: peerId,
       senderDisplayName: displayName,
       content: content,
     );
+
+    // Rejected (rate limited): keep the text and send nothing, so that nobody
+    // sees a message the sender does not have
+    if (!added) {
+      setState(() {
+        _isSending = false;
+      });
+      _focusNode.requestFocus();
+      return;
+    }
 
     // Send message via P2P to other participants
     ref.read(p2pProvider.notifier).sendChatMessage(

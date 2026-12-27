@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/networking/p2p_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../room/providers/room_provider.dart';
@@ -141,8 +142,6 @@ class _MessageBubble extends ConsumerWidget {
   bool get _isOwnMessage => message.senderPeerId == currentPeerId;
   bool get _isSeen => message.seenBy.isNotEmpty;
   bool get _isDelivered => message.deliveredTo.isNotEmpty;
-
-  static const _quickReactions = ['👍', '❤️', '😂', '😮', '😢', '👎'];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -303,37 +302,42 @@ class _MessageBubble extends ConsumerWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: _quickReactions.map((emoji) {
-                return GestureDetector(
-                  onTap: () {
-                    // Update local state
-                    ref.read(messagesProvider.notifier).addReaction(
-                      message.messageId,
-                      emoji,
-                      currentPeerId,
-                    );
-                    // Broadcast to other peers
-                    ref.read(p2pProvider.notifier).sendReaction(
-                      messageId: message.messageId,
-                      emoji: emoji,
-                    );
-                    Navigator.pop(context);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(12),
+            // Wraps on narrow screens, where one row does not fit
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceEvenly,
+                runSpacing: 8,
+                children: AppConstants.reactionEmojis.map((emoji) {
+                  return GestureDetector(
+                    onTap: () {
+                      // Update local state
+                      ref.read(messagesProvider.notifier).addReaction(
+                        message.messageId,
+                        emoji,
+                        currentPeerId,
+                      );
+                      // Broadcast to other peers
+                      ref.read(p2pProvider.notifier).sendReaction(
+                        messageId: message.messageId,
+                        emoji: emoji,
+                      );
+                      Navigator.pop(context);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        emoji,
+                        style: const TextStyle(fontSize: 28),
+                      ),
                     ),
-                    child: Text(
-                      emoji,
-                      style: const TextStyle(fontSize: 28),
-                    ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
             const SizedBox(height: 16),
           ],

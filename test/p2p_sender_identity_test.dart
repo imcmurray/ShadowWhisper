@@ -353,7 +353,7 @@ void main() {
       final app = await joined();
       await app.greet();
       app.container.read(messagesProvider.notifier).addMessage(
-          senderPeerId: 'me', senderDisplayName: 'Me', content: 'mine');
+          messageId: 'mine-id', senderPeerId: 'me', senderDisplayName: 'Me', content: 'mine');
       await app.send('a', reaction('b', app.messages.single.messageId, '👍'));
       expect(app.messages.single.reactions, isEmpty);
     });
@@ -449,9 +449,9 @@ void main() {
       await app.send('a', wire('typingStop', 'a'));
       expect(app.participant('a')!.isTyping, isFalse);
 
-      await app.send('a', reaction('a', app.messages[1].messageId, '🔥'));
+      await app.send('a', reaction('a', app.messages[1].messageId, '😂'));
       expect(app.messages[1].reactions, {
-        '🔥': ['a']
+        '😂': ['a']
       });
 
       await app.send('a', wire('goodbye', 'a'));
@@ -485,7 +485,7 @@ void main() {
     test('AC9 chat, typing and reaction need a hello, and stop after goodbye', () async {
       final app = await joined();
       app.container.read(messagesProvider.notifier).addMessage(
-          senderPeerId: 'me', senderDisplayName: 'Me', content: 'mine');
+          messageId: 'mine-id', senderPeerId: 'me', senderDisplayName: 'Me', content: 'mine');
       final id = app.messages.single.messageId;
 
       final before = app.snapshot();

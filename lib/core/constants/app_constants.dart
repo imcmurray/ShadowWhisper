@@ -25,4 +25,7 @@ class AppConstants {
 
   // UI
   static const int characterCountWarningThreshold = 50;
+
+  /// Emojis the reaction picker offers, and the only ones accepted from others.
+  static const List<String> reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '👎'];
 }

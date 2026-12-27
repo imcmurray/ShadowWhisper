@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/room/providers/room_provider.dart';
+import '../constants/app_constants.dart';
 import 'p2p_manager.dart';
 import 'p2p_message.dart';
 
@@ -168,10 +169,12 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
 
         case P2PMessageType.chatMessage:
           // Received a chat message
+          final messageId = message.payload['messageId'] as String?;
           final content = message.payload['content'] as String?;
           final displayName = _helloNames[message.senderId];
-          if (content != null && displayName != null) {
+          if (messageId != null && content != null && displayName != null) {
             _ref.read(messagesProvider.notifier).addMessage(
+              messageId: messageId,
               senderPeerId: message.senderId,
               senderDisplayName: displayName,
               content: content,
@@ -193,10 +196,11 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
           if (!_helloNames.containsKey(message.senderId)) break;
           final messageId = message.payload['messageId'] as String?;
           final emoji = message.payload['emoji'] as String?;
-          if (messageId != null && emoji != null) {
+          // Only emojis the picker offers are accepted from others
+          if (messageId != null && AppConstants.reactionEmojis.contains(emoji)) {
             _ref.read(messagesProvider.notifier).addReaction(
               messageId,
-              emoji,
+              emoji!,
               message.senderId,
             );
           }

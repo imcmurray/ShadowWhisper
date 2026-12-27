@@ -831,6 +831,7 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   final Map<String, List<DateTime>> _recentMessagesBySender = {};
   static const int _maxMessagesPerSecond = 5;
   static const int _maxMessageLength = 500;
+  static const int _maxMessageIdLength = 64;
 
   MessagesNotifier() : super([]);
 
@@ -857,10 +858,19 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
   /// Add a new message with validation and rate limiting
   /// Returns true if the message was added, false if rejected
   bool addMessage({
+    required String messageId,
     required String senderPeerId,
     required String senderDisplayName,
     required String content,
   }) {
+    // Reject unusable or already known IDs, so nobody can replace or duplicate
+    // a message. Checked first so that these don't count towards the rate limit.
+    if (messageId.isEmpty ||
+        messageId.length > _maxMessageIdLength ||
+        _messageIndexById.containsKey(messageId)) {
+      return false;
+    }
+
     // Validate message content length (security)
     if (content.isEmpty || content.length > _maxMessageLength) {
       return false; // Reject invalid messages
@@ -874,7 +884,7 @@ class MessagesNotifier extends StateNotifier<List<ChatMessage>> {
     _recordMessage(senderPeerId);
 
     final message = ChatMessage(
-      messageId: _uuid.v4(),
+      messageId: messageId,
       senderPeerId: senderPeerId,
       senderDisplayName: senderDisplayName,
       content: content,
