@@ -49,7 +49,7 @@ async function testFeature2() {
     await page.screenshot({ path: '/screenshots/f2-01-room-created.png' });
 
     // The room code is displayed on the "Room Created" screen
-    // We need to capture it from the screen (it shows "shadow-xxxxxx")
+    // We need to capture it from the screen (it shows "shadow-xxxxxxxxxxxx")
     // For now, we'll proceed to the landing page and use Join Room
 
     // Save the room code from the screen - it's visible in the screenshot

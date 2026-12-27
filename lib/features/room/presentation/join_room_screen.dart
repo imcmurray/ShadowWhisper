@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/routing/app_router.dart';
 import '../../../core/theme/app_colors.dart';
+import '../domain/room_code.dart';
 import '../providers/room_provider.dart';
 
 /// Screen for joining an existing chat room.
@@ -34,7 +35,7 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
     final roomCode = _roomCodeController.text.trim().toLowerCase();
 
     // Validate room code format
-    if (!roomCode.startsWith('shadow-') || roomCode.length < 10) {
+    if (!isJoinableRoomCode(roomCode)) {
       setState(() {
         _errorMessage = 'Room not found';
       });
@@ -185,7 +186,7 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
             controller: _roomCodeController,
             decoration: InputDecoration(
               labelText: 'Room Code',
-              hintText: 'shadow-xxxxxx',
+              hintText: roomCodeHint,
               prefixIcon: const Icon(Icons.key_outlined),
               errorText: _errorMessage,
             ),

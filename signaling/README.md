@@ -66,7 +66,7 @@ node --test signaling/worker.test.js
 
 ### Join Room
 ```json
-{ "type": "join", "roomCode": "shadow-abc123", "peerId": "uuid-here" }
+{ "type": "join", "roomCode": "shadow-7x9k2mq4w8zt", "peerId": "uuid-here" }
 ```
 
 ### Receive ICE Servers

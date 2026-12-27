@@ -135,8 +135,7 @@ Google STUN servers are always configured. A Cloudflare TURN relay is added when
 
 - There is no app-level encryption. Messages are encrypted only by WebRTC while in transit.
 - Connection fingerprints are not verified, so you must trust the signaling server not to interfere with connection setup.
-- Room codes are derived from the clock and may be guessable.
-- Anyone with the code can join.
+- Room codes are generated at random, and anyone who has one can join.
 - Approval mode, removing a participant, ending a room and the 20-participant limit are not enforced between browsers.
 - Hidden messages are not securely erased, and participants can copy or screenshot them.
 - Screen blur does not stop screenshots or screen recording.
@@ -164,6 +163,7 @@ Each receiving browser applies both limits. The signaling server does not limit 
 
 - `test/honest_claims_test.dart` - checks that the app's claims match what it does. Run with `flutter test`.
 - `test/p2p_manager_ice_servers_test.dart` - checks how the client gets and uses relay credentials. Run with `flutter test`.
+- `test/room_code_test.dart` - checks the room code format and how the create and join screens use it. Run with `flutter test`.
 - `signaling/worker.test.js` - tests for the signaling worker. Run with `node --test signaling/worker.test.js`.
 - `test/signaling_worker_test.dart` - runs the worker tests as part of `flutter test`, which therefore needs Node.js.
 - 10 dual-browser Playwright specs in `tests/e2e/dual-browser/specs/`. Run with `./tests/e2e/run-dual-tests.sh` against a running app.

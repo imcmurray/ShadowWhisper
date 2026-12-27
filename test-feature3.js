@@ -87,7 +87,7 @@ async function testFeature3() {
     // Enter an INVALID room code (doesn't start with shadow- or too short)
     await page.mouse.click(640, 397);  // Room code input
     await page.waitForTimeout(500);
-    await page.keyboard.type('invalid');  // Invalid: doesn't match shadow-xxxxxx pattern
+    await page.keyboard.type('invalid');  // Invalid: doesn't start with shadow-
     await page.waitForTimeout(1000);
 
     await page.screenshot({ path: '/screenshots/f3-07-invalid-code-entered.png' });

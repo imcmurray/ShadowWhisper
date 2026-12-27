@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/routing/app_router.dart';
 import '../../../core/theme/app_colors.dart';
+import '../domain/room_code.dart';
 
 /// Screen for creating a new ephemeral chat room.
 ///
@@ -30,16 +31,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
     super.dispose();
   }
 
-  String _generateRoomCode() {
-    // Generate a random room code in format "shadow-XXXXXX"
-    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    final random = DateTime.now().millisecondsSinceEpoch;
-    final code = List.generate(6, (index) {
-      return chars[(random ~/ (index + 1)) % chars.length];
-    }).join();
-    return 'shadow-$code';
-  }
-
   Future<void> _createRoom() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -50,7 +41,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
     // Simulate room creation delay (P2P setup)
     await Future.delayed(const Duration(milliseconds: 500));
 
-    final roomCode = _generateRoomCode();
+    final roomCode = generateRoomCode();
 
     setState(() {
       _generatedRoomCode = roomCode;
@@ -276,13 +267,17 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
           ),
           child: Column(
             children: [
-              Text(
-                _generatedRoomCode!,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontFamily: 'monospace',
-                      letterSpacing: 2,
-                      color: AppColors.primary,
-                    ),
+              // Scales down to keep the whole code on one line
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _generatedRoomCode!,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        fontFamily: 'monospace',
+                        letterSpacing: 2,
+                        color: AppColors.primary,
+                      ),
+                ),
               ),
               const SizedBox(height: 16),
               SizedBox(
