@@ -166,8 +166,11 @@ Each receiving browser applies both limits. The signaling server accepts at most
 - `test/room_code_test.dart` - checks the room code format and how the create and join screens use it. Run with `flutter test`.
 - `signaling/worker.test.js` - tests for the signaling worker. Run with `node --test signaling/worker.test.js`.
 - `test/signaling_worker_test.dart` - runs the worker tests as part of `flutter test`, which therefore needs Node.js.
+- `test/deploy_workflow_test.dart` - checks that the site is deployed only after the tests pass. Run with `flutter test`.
 - 10 dual-browser Playwright specs in `tests/e2e/dual-browser/specs/`. Run with `./tests/e2e/run-dual-tests.sh` against a running app.
 - Older one-off `test-*.js` scripts in the repository root.
+
+The Flutter tests and the signaling worker tests run on pull requests to `main` and before each deploy.
 
 ---
 

@@ -30,8 +30,9 @@ A minimal WebSocket relay for WebRTC signaling. Deployed as a Cloudflare Worker.
 
 ### Deploy Order
 
-Deploy the worker first, then the site. A push to `main` deploys the site automatically
-(`.github/workflows/deploy.yml`), so run `wrangler deploy` **before** merging or pushing to `main`.
+Deploy the worker first, then the site. A push to `main` deploys the site automatically once the
+tests pass (`.github/workflows/deploy.yml`), so run `wrangler deploy` **before** merging or pushing
+to `main`.
 
 - Old clients on the new worker get 410 from `/turn-credentials` and use STUN only until the page
   is reloaded with the new site.
