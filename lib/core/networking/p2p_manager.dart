@@ -94,7 +94,8 @@ class P2PManager {
     };
   }
 
-  /// Stream of P2P messages from all peers.
+  /// Stream of P2P messages from all peers. Each `senderId` has been checked
+  /// against the connection the message arrived on.
   Stream<P2PMessage> get messages => _messageController.stream;
 
   /// Stream of connection events.
@@ -348,7 +349,7 @@ class P2PManager {
     final peerConnection = _peerConnectionFactory(
       peerId: peerId,
       localPeerId: _localPeerId!,
-      onMessage: _handlePeerMessage,
+      onMessage: (text) => _handlePeerMessage(peerId, text),
       onIceCandidate: (candidate) {
         _signalingClient?.sendIceCandidate(peerId, candidate);
       },
@@ -405,7 +406,7 @@ class P2PManager {
       final peerConnection = _peerConnectionFactory(
         peerId: peerId,
         localPeerId: _localPeerId!,
-        onMessage: _handlePeerMessage,
+        onMessage: (text) => _handlePeerMessage(peerId, text),
         onIceCandidate: (candidate) {
           _signalingClient?.sendIceCandidate(peerId, candidate);
         },
@@ -461,7 +462,13 @@ class P2PManager {
     await peerConnection.addIceCandidate(candidate);
   }
 
-  void _handlePeerMessage(P2PMessage message) {
+  void _handlePeerMessage(String connectionPeerId, String text) {
+    if (_messageController.isClosed) return;
+
+    // A peer may only speak for itself
+    final message = P2PMessage.tryParse(text);
+    if (message == null || message.senderId != connectionPeerId) return;
+
     _messageController.add(message);
   }
 

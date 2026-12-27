@@ -5,8 +5,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'p2p_message.dart';
 
-/// Callback for when a P2P message is received.
-typedef OnMessageCallback = void Function(P2PMessage message);
+/// Callback for the raw text of a message received on this connection.
+typedef OnMessageCallback = void Function(String text);
 
 /// Callback for when connection state changes.
 typedef OnConnectionStateCallback = void Function(RTCPeerConnectionState state);
@@ -126,13 +126,8 @@ class PeerConnection {
     _dataChannel = channel;
 
     channel.onMessage = (message) {
-      try {
-        final json = jsonDecode(message.text) as Map<String, dynamic>;
-        final p2pMessage = P2PMessage.fromJson(json);
-        onMessage(p2pMessage);
-      } catch (_) {
-        // Silently ignore malformed messages - could be attack or version mismatch
-      }
+      if (message.isBinary) return;
+      onMessage(message.text);
     };
 
     channel.onDataChannelState = (state) {

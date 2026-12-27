@@ -1,6 +1,9 @@
 /// P2P message types for ShadowWhisper.
 ///
 /// These messages are sent directly between peers over WebRTC data channels.
+library;
+
+import 'dart:convert';
 
 enum P2PMessageType {
   // Connection management
@@ -41,16 +44,59 @@ class P2PMessage {
     this.payload = const {},
   }) : timestamp = timestamp ?? DateTime.now();
 
-  factory P2PMessage.fromJson(Map<String, dynamic> json) {
-    return P2PMessage(
-      type: P2PMessageType.values.firstWhere(
-        (t) => t.name == json['type'],
-        orElse: () => P2PMessageType.hello,
-      ),
-      senderId: json['senderId'] as String,
-      timestamp: DateTime.parse(json['timestamp'] as String),
-      payload: json['payload'] as Map<String, dynamic>? ?? {},
-    );
+  /// Parse a message received from a peer, or null if it is malformed or of an
+  /// unknown type. Never throws.
+  static P2PMessage? tryParse(String text) {
+    try {
+      final json = jsonDecode(text);
+      if (json is! Map<String, dynamic>) return null;
+
+      final typeName = json['type'];
+      final senderId = json['senderId'];
+      final timestampText = json['timestamp'];
+      final payload = json['payload'] ?? <String, dynamic>{};
+      if (typeName is! String ||
+          senderId is! String ||
+          senderId.isEmpty ||
+          timestampText is! String ||
+          payload is! Map<String, dynamic>) {
+        return null;
+      }
+
+      final type = P2PMessageType.values.asNameMap()[typeName];
+      final timestamp = DateTime.tryParse(timestampText);
+      if (type == null || timestamp == null || !_isValidPayload(type, payload)) {
+        return null;
+      }
+
+      return P2PMessage(
+        type: type,
+        senderId: senderId,
+        timestamp: timestamp,
+        payload: payload,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether the payload has the fields that are read for this type.
+  static bool _isValidPayload(
+    P2PMessageType type,
+    Map<String, dynamic> payload,
+  ) {
+    switch (type) {
+      case P2PMessageType.hello:
+        return payload['displayName'] is String &&
+            payload['roomName'] is String? &&
+            payload['isCreator'] is bool?;
+      case P2PMessageType.chatMessage:
+        return payload['messageId'] is String && payload['content'] is String;
+      case P2PMessageType.messageReaction:
+        return payload['messageId'] is String && payload['emoji'] is String;
+      default:
+        return true;
+    }
   }
 
   Map<String, dynamic> toJson() {

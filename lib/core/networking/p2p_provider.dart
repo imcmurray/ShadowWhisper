@@ -42,6 +42,11 @@ class P2PProviderState {
   }
 }
 
+/// Creates the manager for a room. Overridden in tests.
+final p2pManagerFactoryProvider = Provider<P2PManager Function()>(
+  (ref) => () => P2PManager(signalingServerUrl: signalingServerUrl),
+);
+
 /// P2P state notifier provider
 final p2pProvider = StateNotifierProvider<P2PNotifier, P2PProviderState>((ref) {
   return P2PNotifier(ref);
@@ -55,6 +60,12 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
   StreamSubscription<P2PConnectionEvent>? _connectionSubscription;
   bool _isDisposed = false;
 
+  static const int _maxDisplayNameLength = 50; // in code points
+  final Map<String, String> _helloNames = {}; // peer ID -> name from its hello
+  String? _creatorPeerId; // first peer that claimed to be creator
+  bool _connectedAsCreator = false;
+  String? _roomCode;
+
   P2PNotifier(this._ref) : super(const P2PProviderState());
 
   /// Connect to a room via P2P
@@ -67,13 +78,18 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
       await disconnect();
     }
 
+    _helloNames.clear();
+    _creatorPeerId = null;
+    _connectedAsCreator = isCreator;
+    _roomCode = roomCode;
+
     state = state.copyWith(state: P2PState.connecting);
 
     try {
       final peerId = _ref.read(currentPeerIdProvider);
       final displayName = _ref.read(currentDisplayNameProvider);
 
-      _manager = P2PManager(signalingServerUrl: signalingServerUrl);
+      _manager = _ref.read(p2pManagerFactoryProvider)();
 
       // Listen for P2P messages
       _messageSubscription = _manager!.messages.listen(_handleMessage);
@@ -106,7 +122,7 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
     _manager?.dispose();
     _manager = null;
 
-    state = const P2PProviderState();
+    if (!_isDisposed) state = const P2PProviderState();
   }
 
   /// Send a chat message via P2P
@@ -141,31 +157,19 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
       switch (message.type) {
         case P2PMessageType.hello:
           // A peer said hello - they're connected
-          final displayName = message.payload['displayName'] as String?;
-          final roomName = message.payload['roomName'] as String?;
-          final isCreator = message.payload['isCreator'] as bool? ?? false;
-          if (displayName != null) {
-            // Add them as a participant if not already present
-            _ref.read(roomProvider.notifier).addRemoteParticipant(
-              peerId: message.senderId,
-              displayName: displayName,
-            );
-            // If the sender is the room creator, sync the room name
-            if (isCreator && roomName != null) {
-              _ref.read(roomProvider.notifier).updateRoomName(roomName);
-            }
-          }
+          _handleHello(message);
           break;
 
         case P2PMessageType.goodbye:
           // A peer is leaving
+          _helloNames.remove(message.senderId);
           _ref.read(roomProvider.notifier).removeRemoteParticipant(message.senderId);
           break;
 
         case P2PMessageType.chatMessage:
           // Received a chat message
           final content = message.payload['content'] as String?;
-          final displayName = message.payload['displayName'] as String?;
+          final displayName = _helloNames[message.senderId];
           if (content != null && displayName != null) {
             _ref.read(messagesProvider.notifier).addMessage(
               senderPeerId: message.senderId,
@@ -176,14 +180,17 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
           break;
 
         case P2PMessageType.typingStart:
+          if (!_helloNames.containsKey(message.senderId)) break;
           _ref.read(roomProvider.notifier).setTyping(message.senderId, true);
           break;
 
         case P2PMessageType.typingStop:
+          if (!_helloNames.containsKey(message.senderId)) break;
           _ref.read(roomProvider.notifier).setTyping(message.senderId, false);
           break;
 
         case P2PMessageType.messageReaction:
+          if (!_helloNames.containsKey(message.senderId)) break;
           final messageId = message.payload['messageId'] as String?;
           final emoji = message.payload['emoji'] as String?;
           if (messageId != null && emoji != null) {
@@ -203,6 +210,41 @@ class P2PNotifier extends StateNotifier<P2PProviderState> {
       // Provider might be disposed, ignore errors during cleanup
       print('Error handling P2P message: $error');
     }
+  }
+
+  void _handleHello(P2PMessage message) {
+    final name = (message.payload['displayName'] as String).trim();
+    if (name.isEmpty) return;
+
+    // Cut by code points so that a surrogate pair is never split
+    final displayName = String.fromCharCodes(name.runes.take(_maxDisplayNameLength));
+    final peerId = message.senderId;
+    _helloNames[peerId] = displayName;
+
+    final room = _ref.read(roomProvider.notifier);
+    // Add them as a participant if not already present
+    room.addRemoteParticipant(peerId: peerId, displayName: displayName);
+    room.updateDisplayName(peerId, displayName);
+
+    // Only the first peer to claim to be the creator may name the room
+    final isCreator = message.payload['isCreator'] as bool? ?? false;
+    if (!isCreator || _isLocalUserCreator()) return;
+    _creatorPeerId ??= peerId;
+
+    final roomName = message.payload['roomName'] as String?;
+    if (peerId == _creatorPeerId && roomName != null) {
+      room.updateRoomName(roomName);
+    }
+  }
+
+  bool _isLocalUserCreator() {
+    if (_connectedAsCreator) return true;
+
+    // A creator who left and rejoined connects with isCreator false
+    final room = _ref.read(roomProvider);
+    return room != null &&
+        room.roomCode == _roomCode &&
+        room.creatorPeerId == _ref.read(currentPeerIdProvider);
   }
 
   void _handleConnectionEvent(P2PConnectionEvent event) {
